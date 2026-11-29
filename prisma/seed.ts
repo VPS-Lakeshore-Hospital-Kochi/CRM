@@ -521,6 +521,11 @@ async function seedDemo() {
         const daysSince = (now.getTime() - (e.admittedAt ?? e.walkedInAt).getTime()) / DAY_MS;
         if (chance(daysSince > 10 ? 0.975 : daysSince > 3 ? 0.7 : 0.15)) e.feedbackSentAt = new Date((e.admittedAt ?? e.walkedInAt).getTime() + (1 + rand() * 3) * DAY_MS);
         if (e.feedbackSentAt && e.feedbackSentAt > now) e.feedbackSentAt = null;
+        if (e.feedbackSentAt) {
+          e.referrerNote = e.admittedAt
+            ? pick(["Admitted under the consultant team; procedure went well and the patient was discharged in stable condition. Review with you in two weeks.", "Admitted for evaluation and treated; discharged with medication. Discharge summary sent to your clinic.", "Procedure completed without complications. Follow-up at our OPD in ten days, then back to your care."])
+            : pick(["Seen in OPD; investigations done and medication started. No admission needed. Please review in four weeks.", "Consultation completed; advised conservative management and a repeat test in a month.", "Seen by the consultant; reports shared with the patient. Will return if symptoms persist."]);
+        }
       }
     }
     enquiries.push(e);
