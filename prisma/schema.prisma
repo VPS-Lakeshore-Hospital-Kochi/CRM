@@ -1,0 +1,694 @@
+// Lakeshore CRM — Prisma schema (PostgreSQL).
+//
+// Design notes
+// • No clinical data. A Patient here is a person the growth teams deal with: identity, contact,
+//   consent. The HIS remains the system of record; `mrn` links the two when it is known.
+// • An Enquiry is the single funnel record (Health Cloud's Lead). A referral is an enquiry that
+//   came through a partner: a referring doctor (`referrerId`) or an organisation (`accountId`) —
+//   a clinic, an insurer, a corporate, a facilitator. The loop closes when `feedbackSentAt` is set.
+// • Referring doctors can be given access to the referrer portal (/portal). They sign in with
+//   their mobile number and an access code, and see only their own referrals: status and the
+//   note written for them, never billing or internal notes.
+// • A referring doctor's class (A+, A, B, C) is never stored: it is derived from referral counts
+//   at read time (lib/metrics.ts), so it cannot go stale.
+// • An Agreement's "expiring" and "expired" states are derived from `endDate` the same way.
+// • Money is whole rupees.
+// • Campaign streams and budget heads are settings, not enums: marketing restructures its plan
+//   every few months and that should not need a migration.
+// • The connection URL lives in prisma.config.ts (Prisma 7).
+
+generator client {
+  provider = "prisma-client"
+  output   = "../lib/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/* ───────────────────────── Identity & access ───────────────────────── */
+
+enum Role {
+  ADMIN
+  LEADERSHIP
+  BD_HEAD
+  BD_MANAGER
+  BD_EXECUTIVE
+  MARKETING_MANAGER
+  MARKETING_EXECUTIVE
+  ENQUIRY_DESK
+}
+
+/// The department's verticals. BRAND covers marketing-led, direct-to-patient work.
+enum Vertical {
+  REFERRAL
+  CORPORATE
+  INTERNATIONAL
+  COMMUNITY
+  BRAND
+}
+
+model User {
+  id           String    @id @default(cuid())
+  name         String
+  email        String    @unique
+  passwordHash String
+  role         Role
+  vertical     Vertical?
+  designation  String?
+  territoryId  String?
+  territory    Territory? @relation(fields: [territoryId], references: [id])
+  active       Boolean   @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+
+  sessions      Session[]
+  auditLogs     AuditLog[]
+  accounts      Account[]
+  contacts      Contact[]
+  enquiries     Enquiry[]
+  opportunities Opportunity[]
+  agreements    Agreement[]
+  activities    Activity[]
+  campaigns     Campaign[]
+  events        Event[]
+  apiKeys       ApiKey[]
+}
+
+/// Only a SHA-256 of the cookie token is stored, so a database leak cannot be replayed.
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  /// Who did it when it was not a signed-in user, e.g. "api:website".
+  actor     String?
+  action    String
+  entity    String
+  entityId  String?
+  summary   String
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([entity, entityId])
+}
+
+model Setting {
+  key   String @id
+  value Json
+}
+
+/// Credentials for systems that post enquiries (website, WhatsApp bot, call centre).
+model ApiKey {
+  id          String    @id @default(cuid())
+  name        String
+  prefix      String
+  keyHash     String    @unique
+  active      Boolean   @default(true)
+  createdById String?
+  createdBy   User?     @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime  @default(now())
+  lastUsedAt  DateTime?
+}
+
+/* ───────────────────────── Reference data ───────────────────────── */
+
+model Territory {
+  id       String  @id @default(cuid())
+  name     String  @unique
+  sort     Int     @default(0)
+
+  users    User[]
+  accounts Account[]
+  contacts Contact[]
+  events   Event[]
+}
+
+model Specialty {
+  id     String  @id @default(cuid())
+  name   String  @unique
+  active Boolean @default(true)
+  sort   Int     @default(0)
+
+  contacts  Contact[]
+  enquiries Enquiry[]
+  campaigns Campaign[]
+  events    Event[]
+}
+
+/* ───────────────────────── Network: accounts and people ───────────────────────── */
+
+enum AccountType {
+  HOSPITAL
+  CLINIC
+  NURSING_HOME
+  DIAGNOSTIC_CENTRE
+  CORPORATE
+  PSU
+  BANK
+  EDUCATIONAL
+  GOVERNMENT
+  INSURER
+  TPA
+  GOVT_SCHEME
+  MVT_FACILITATOR
+  INTERNATIONAL_PARTNER
+  ASSOCIATION
+  AMBULANCE
+  OTHER
+}
+
+enum AccountStatus {
+  PROSPECT
+  ACTIVE
+  DORMANT
+  INACTIVE
+}
+
+model Account {
+  id            String        @id @default(cuid())
+  name          String
+  type          AccountType
+  vertical      Vertical
+  status        AccountStatus @default(PROSPECT)
+  territoryId   String?
+  territory     Territory?    @relation(fields: [territoryId], references: [id])
+  city          String?
+  country       String        @default("India")
+  phone         String?
+  email         String?
+  address       String?
+  employeeCount Int?
+  ownerId       String?
+  owner         User?         @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  notes         String?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  contacts      Contact[]
+  opportunities Opportunity[]
+  agreements    Agreement[]
+  activities    Activity[]
+  enquiries     Enquiry[]
+  events        Event[]
+
+  @@index([type])
+  @@index([vertical])
+  @@index([ownerId])
+}
+
+enum ContactType {
+  DOCTOR
+  KEY_PERSON
+  FACILITATOR
+  COMMUNITY_LEADER
+}
+
+/// A person the teams maintain a relationship with. Referring doctors are `DOCTOR`.
+model Contact {
+  id             String      @id @default(cuid())
+  type           ContactType
+  name           String
+  designation    String?
+  qualification  String?
+  registrationNo String?
+  specialtyId    String?
+  specialty      Specialty?  @relation(fields: [specialtyId], references: [id])
+  accountId      String?
+  account        Account?    @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  territoryId    String?
+  territory      Territory?  @relation(fields: [territoryId], references: [id])
+  city           String?
+  mobile         String?
+  email          String?
+  ownerId        String?
+  owner          User?       @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  notes          String?
+  active         Boolean     @default(true)
+  /// Maintained when a visit is completed, so "not met in 30 days" is an indexed filter.
+  lastVisitedAt  DateTime?
+  /// Referrer portal access. The access code is stored hashed, like a password.
+  portalEnabled     Boolean   @default(false)
+  portalCodeHash    String?
+  portalLastLoginAt DateTime?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  referrals      Enquiry[]
+  activities     Activity[]
+  attendance     EventAttendee[]
+  portalSessions PortalSession[]
+
+  @@index([type])
+  @@index([territoryId])
+  @@index([ownerId])
+  @@index([accountId])
+  @@index([mobile])
+}
+
+/// A referring doctor's sign-in to the referrer portal. Separate from staff sessions on purpose:
+/// a portal session can never reach a staff page.
+model PortalSession {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  contactId String
+  contact   Contact  @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([contactId])
+}
+
+/* ───────────────────────── Patients and enquiries ───────────────────────── */
+
+model Patient {
+  id               String    @id @default(cuid())
+  /// Hospital number from the HIS, when the person has registered.
+  mrn              String?   @unique
+  name             String
+  mobile           String?
+  email            String?
+  gender           String?
+  yearOfBirth      Int?
+  city             String?
+  country          String    @default("India")
+  consentMarketing Boolean   @default(false)
+  consentAt        DateTime?
+  preferredChannel String?
+  doNotContact     Boolean   @default(false)
+  notes            String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  enquiries  Enquiry[]
+  activities Activity[]
+
+  @@index([mobile])
+  @@index([name])
+}
+
+enum EnquiryStage {
+  NEW
+  CONNECTED
+  APPOINTMENT
+  WALKED_IN
+  ADMITTED
+  LOST
+}
+
+enum EnquirySource {
+  WEBSITE
+  WHATSAPP
+  CALL_CENTRE
+  GOOGLE_ADS
+  META_ADS
+  WALK_IN
+  DOCTOR_REFERRAL
+  CORPORATE
+  INSURANCE
+  CAMP
+  EVENT
+  FACILITATOR
+  AGGREGATOR
+  OTHER
+}
+
+/// How the enquiry was captured.
+enum EnquiryChannel {
+  /// Entered by hospital staff in the CRM.
+  STAFF
+  /// Submitted by a referring doctor through the referrer portal.
+  PORTAL
+  /// Posted by another system (website, WhatsApp bot, call centre).
+  API
+}
+
+enum LostReason {
+  NOT_REACHABLE
+  NOT_INTERESTED
+  PRICE
+  CHOSE_OTHER_HOSPITAL
+  DISTANCE
+  DUPLICATE
+  INVALID
+  OTHER
+}
+
+model Enquiry {
+  id                String        @id @default(cuid())
+  /// Human reference, e.g. ENQ-2611-00042.
+  ref               String        @unique
+  name              String
+  mobile            String?
+  email             String?
+  city              String?
+  country           String        @default("India")
+  patientId         String?
+  patient           Patient?      @relation(fields: [patientId], references: [id], onDelete: SetNull)
+  vertical          Vertical
+  source            EnquirySource
+  campaignId        String?
+  campaign          Campaign?     @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  eventId           String?
+  event             Event?        @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  /// The referring doctor, which makes this enquiry a referral.
+  referrerId        String?
+  referrer          Contact?      @relation(fields: [referrerId], references: [id], onDelete: SetNull)
+  accountId         String?
+  account           Account?      @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  specialtyId       String?
+  specialty         Specialty?    @relation(fields: [specialtyId], references: [id])
+  /// What they asked about: a package, a procedure, a doctor.
+  interest          String?
+  stage             EnquiryStage  @default(NEW)
+  lostReason        LostReason?
+  ownerId           String?
+  owner             User?         @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  appointmentAt     DateTime?
+  appointmentDoctor String?
+  /// Stage timestamps: the funnel and response times are computed from these.
+  connectedAt       DateTime?
+  walkedInAt        DateTime?
+  admittedAt        DateTime?
+  closedAt          DateTime?
+  /// Billed amount attributed to this enquiry, entered at admission (later from the HIS).
+  revenue           Int?
+  channel           EnquiryChannel @default(STAFF)
+  /// The referrer asked for this patient to be seen quickly.
+  urgent            Boolean       @default(false)
+  /// When the referrer was told what happened to their patient.
+  feedbackSentAt    DateTime?
+  /// What the referrer was told. Shown to the doctor in the referrer portal, so it is written
+  /// for them: no billing, no internal remarks.
+  referrerNote      String?
+  notes             String?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  activities Activity[]
+  attendance EventAttendee[]
+
+  @@index([createdAt])
+  @@index([stage])
+  @@index([ownerId])
+  @@index([campaignId])
+  @@index([referrerId, createdAt])
+  @@index([accountId])
+  @@index([mobile])
+  @@index([vertical, createdAt])
+}
+
+/* ───────────────────────── Tie-ups and agreements ───────────────────────── */
+
+enum OpportunityType {
+  CORPORATE_TIEUP
+  HEALTH_CHECK
+  INSURANCE_EMPANELMENT
+  GOVT_SCHEME
+  CLINIC_TIEUP
+  MVT_PARTNERSHIP
+  COMMUNITY_PROGRAMME
+  OTHER
+}
+
+/// The corporate relations SOP, in order.
+enum OpportunityStage {
+  IDENTIFIED
+  MEETING
+  REQUIREMENT
+  COSTING
+  QUOTE_SUBMITTED
+  WON
+  LOST
+}
+
+model Opportunity {
+  id            String           @id @default(cuid())
+  name          String
+  accountId     String
+  account       Account          @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  type          OpportunityType
+  stage         OpportunityStage @default(IDENTIFIED)
+  /// Expected annual business, in rupees.
+  expectedValue Int?
+  expectedClose DateTime?
+  ownerId       String?
+  owner         User?            @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  lostReason    String?
+  notes         String?
+  closedAt      DateTime?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  agreements Agreement[]
+  activities Activity[]
+
+  @@index([stage])
+  @@index([accountId])
+  @@index([ownerId])
+}
+
+enum AgreementType {
+  MOU
+  EMPANELMENT
+  RATE_CONTRACT
+  FACILITATOR_AGREEMENT
+}
+
+enum AgreementStatus {
+  DRAFT
+  ACTIVE
+  TERMINATED
+}
+
+model Agreement {
+  id            String          @id @default(cuid())
+  title         String
+  accountId     String
+  account       Account         @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  opportunityId String?
+  opportunity   Opportunity?    @relation(fields: [opportunityId], references: [id], onDelete: SetNull)
+  type          AgreementType
+  status        AgreementStatus @default(ACTIVE)
+  startDate     DateTime
+  endDate       DateTime
+  /// Discount, credit period, package terms — in words.
+  terms         String?
+  /// Where the signed document is kept (file reference, e-signature envelope).
+  documentRef   String?
+  ownerId       String?
+  owner         User?           @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  /// Set when this agreement was renewed by a later one.
+  renewedById   String?         @unique
+  renewedBy     Agreement?      @relation("Renewal", fields: [renewedById], references: [id], onDelete: SetNull)
+  renews        Agreement?      @relation("Renewal")
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  @@index([endDate])
+  @@index([accountId])
+}
+
+/* ───────────────────────── Activities ───────────────────────── */
+
+enum ActivityType {
+  VISIT
+  CALL
+  MEETING
+  EMAIL
+  WHATSAPP
+  TASK
+  NOTE
+}
+
+enum ActivityStatus {
+  PLANNED
+  DONE
+  CANCELLED
+}
+
+/// Everything someone did or has to do, tied to the record it concerns.
+model Activity {
+  id            String         @id @default(cuid())
+  type          ActivityType
+  status        ActivityStatus @default(DONE)
+  subject       String
+  notes         String?
+  /// For a visit: the area worked that day (the daily report's "place worked").
+  placeWorked   String?
+  dueAt         DateTime?
+  completedAt   DateTime?
+  ownerId       String
+  owner         User           @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  contactId     String?
+  contact       Contact?       @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  accountId     String?
+  account       Account?       @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  enquiryId     String?
+  enquiry       Enquiry?       @relation(fields: [enquiryId], references: [id], onDelete: Cascade)
+  opportunityId String?
+  opportunity   Opportunity?   @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+  patientId     String?
+  patient       Patient?       @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  createdAt     DateTime       @default(now())
+
+  @@index([ownerId, status, dueAt])
+  @@index([type, completedAt])
+  @@index([contactId])
+  @@index([accountId])
+  @@index([enquiryId])
+  @@index([opportunityId])
+}
+
+/* ───────────────────────── Marketing ───────────────────────── */
+
+enum CampaignStatus {
+  PROPOSED
+  APPROVED
+  GATED
+  LIVE
+  COMPLETED
+  CANCELLED
+}
+
+/// One row of the marketing activity plan.
+model Campaign {
+  id              String         @id @default(cuid())
+  /// Short code carried by landing pages and forms; attributes enquiries to this activity.
+  code            String         @unique
+  name            String
+  stream          String
+  budgetHead      String
+  specialtyId     String?
+  specialty       Specialty?     @relation(fields: [specialtyId], references: [id])
+  channel         String?
+  status          CampaignStatus @default(PROPOSED)
+  goLiveDate      DateTime
+  endDate         DateTime?
+  prepStartDate   DateTime?
+  executionDetail String?
+  kpiTarget       String?
+  targetEnquiries Int?
+  targetWalkIns   Int?
+  budget          Int            @default(0)
+  actualSpend     Int            @default(0)
+  ownerId         String?
+  owner           User?          @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  resultNote      String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  enquiries Enquiry[]
+  events    Event[]
+
+  @@index([goLiveDate])
+  @@index([status])
+}
+
+enum EventType {
+  CME
+  FOCUS_GROUP
+  MEDICAL_CAMP
+  HEALTH_TALK
+  FIRST_AID_TRAINING
+  ROADSHOW
+  CONFERENCE
+  INTERNATIONAL_OPD
+  OTHER
+}
+
+enum EventStatus {
+  PLANNED
+  COMPLETED
+  CANCELLED
+}
+
+model Event {
+  id                String      @id @default(cuid())
+  name              String
+  type              EventType
+  status            EventStatus @default(PLANNED)
+  date              DateTime
+  venue             String?
+  city              String?
+  territoryId       String?
+  territory         Territory?  @relation(fields: [territoryId], references: [id])
+  specialtyId       String?
+  specialty         Specialty?  @relation(fields: [specialtyId], references: [id])
+  campaignId        String?
+  campaign          Campaign?   @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  /// The host: a corporate, an association, a clinic.
+  accountId         String?
+  account           Account?    @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  ownerId           String?
+  owner             User?       @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  expectedAttendees Int?
+  attendeeCount     Int?
+  screenedCount     Int?
+  budget            Int?
+  actualSpend       Int?
+  notes             String?
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  attendees EventAttendee[]
+  enquiries Enquiry[]
+
+  @@index([date])
+  @@index([type, date])
+}
+
+/// A referring doctor (contactId) or a member of the public (name, mobile) who attended.
+model EventAttendee {
+  id        String   @id @default(cuid())
+  eventId   String
+  event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  contactId String?
+  contact   Contact? @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  name      String?
+  mobile    String?
+  /// The enquiry raised for this attendee, if any.
+  enquiryId String?
+  enquiry   Enquiry? @relation(fields: [enquiryId], references: [id], onDelete: SetNull)
+  notes     String?
+  createdAt DateTime @default(now())
+
+  @@index([eventId])
+}
+
+/* ───────────────────────── Targets ───────────────────────── */
+
+enum TargetMetric {
+  REVENUE
+  ENQUIRIES
+  WALK_INS
+  ADMISSIONS
+  DOCTOR_VISITS
+  CMES
+  CAMPS
+  NEW_TIEUPS
+  INTERNATIONAL_ADMISSIONS
+  MARKETING_SPEND
+}
+
+/// A monthly target. `vertical` is null for a hospital-wide figure.
+model Target {
+  id       String       @id @default(cuid())
+  /// First day of the month, at midnight IST.
+  month    DateTime
+  metric   TargetMetric
+  vertical Vertical?
+  value    Int
+
+  @@unique([month, metric, vertical])
+}
