@@ -5,7 +5,6 @@ import { z } from "zod";
 import { actor, done, fail } from "@/actions/_lib";
 import { audit } from "@/lib/audit";
 import { hashPassword } from "@/lib/auth/password";
-import { can } from "@/lib/auth/rbac";
 import { nextEnquiryRef } from "@/lib/data/enquiry-ref";
 import { db } from "@/lib/db";
 import { f, parseForm } from "@/lib/forms";
@@ -54,9 +53,8 @@ const referralSchema = z.object({
  * an insurer's office. It lands in the enquiry pipeline already tied to the partner it came from.
  */
 export async function addReferral(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  const who = await actor(null);
+  const who = await actor(["network.write", "enquiries.write"]);
   if ("fail" in who) return who.fail;
-  if (!can(who.user.role, "network.write") && !can(who.user.role, "enquiries.write")) return fail("Your role does not allow this change.");
   const parsed = parseForm(referralSchema, formData);
   if ("fail" in parsed) return parsed.fail;
   const { referrerId, mobile, ...rest } = parsed.data;

@@ -12,15 +12,16 @@ import { KpiTile, TargetBar } from "@/components/ui/kpi";
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState, Table, Td, Th, Tr } from "@/components/ui/table";
 import { Tabs } from "@/components/ui/tabs";
-import { can } from "@/lib/auth/rbac";
+import { can, worksRecords } from "@/lib/auth/rbac";
 import { requireUser } from "@/lib/auth/session";
 import { getDoctorStats } from "@/lib/data/doctors";
 import { flatParams } from "@/lib/data/enquiries";
 import { getAccountOptions, getLookups, getPeopleOptions } from "@/lib/data/lookups";
-import { DAY_MS, dateInputValue, dateTimeInputValue, fmtDateTime, fmtWeekday, parseDateInput, startOfDay, startOfMonth } from "@/lib/dates";
+import { DAY_MS, dateInputValue, dateTimeInputValue, daysBetween, fmtDateTime, fmtRelativeDay, fmtWeekday, parseDateInput, startOfDay, startOfMonth } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { taskFields, visitFields } from "@/lib/form-fields";
-import { ACCOUNT_TYPE_LABEL, CLASS_LABEL, CLASS_TONE, ROLE_LABEL } from "@/lib/labels";
+import { ACCOUNT_TYPE_LABEL, ACTIVITY_TYPE_LABEL, CLASS_LABEL, CLASS_TONE, ROLE_LABEL } from "@/lib/labels";
+import { CLASS_ORDER } from "@/lib/metrics";
 import { getSettings } from "@/lib/settings";
 
 export const metadata: Metadata = { title: "Visits & tasks" };
@@ -51,14 +52,14 @@ export default async function ActivitiesPage({ searchParams }: { searchParams: P
   const params = flatParams(await searchParams);
   const now = new Date();
   const seesTeam = can(user.role, "reports.view");
-  const tab = params.tab === "visits" || (params.tab === "team" && seesTeam) ? params.tab : "mine";
+  const tab = params.tab === "visits" || params.tab === "week" || (params.tab === "team" && seesTeam) ? params.tab : "mine";
   const canVisit = can(user.role, "network.write");
   const [lookups, people, accounts] = await Promise.all([getLookups(), getPeopleOptions(), getAccountOptions()]);
 
   return (
     <>
       <PageHeader kicker="Business development" title="Visits & tasks" sub={fmtWeekday(now)}>
-        <FormDialog title="Add a task" triggerLabel="Add task" triggerSize="md" triggerIcon="task" action={createTask} fields={taskFields(lookups.ownerOptions)} values={{ ownerId: user.id, dueAt: dateTimeInputValue(new Date(now.getTime() + DAY_MS)) }} submitLabel="Add" />
+        {worksRecords(user.role) && <FormDialog title="Add a task" triggerLabel="Add task" triggerSize="md" triggerIcon="task" action={createTask} fields={taskFields(lookups.ownerOptions)} values={{ ownerId: user.id, dueAt: dateTimeInputValue(new Date(now.getTime() + DAY_MS)) }} submitLabel="Add" />}
         {canVisit && (
           <FormDialog title="Log a visit" description="To a doctor, a clinic, an insurer, a corporate. A visit dated in the future is saved as a plan." triggerLabel="Log a visit" triggerVariant="primary" triggerSize="md" triggerIcon="pin" action={logVisit} fields={visitFields({ people, accounts })} values={{ when: dateTimeInputValue(now) }} submitLabel="Save visit" />
         )}
@@ -67,11 +68,13 @@ export default async function ActivitiesPage({ searchParams }: { searchParams: P
         current={tab}
         tabs={[
           { key: "mine", label: "My day", href: "/activities" },
+          { key: "week", label: "Week ahead", href: "/activities?tab=week" },
           { key: "visits", label: "Daily report", href: "/activities?tab=visits" },
           ...(seesTeam ? [{ key: "team", label: "Team", href: "/activities?tab=team" }] : []),
         ]}
       />
       {tab === "mine" && <MyDay userId={user.id} now={now} />}
+      {tab === "week" && <WeekAhead userId={user.id} now={now} canVisit={canVisit} />}
       {tab === "visits" && <DailyReport params={params} user={user} now={now} owners={lookups.ownerOptions} seesTeam={seesTeam} />}
       {tab === "team" && <Team now={now} />}
     </>
@@ -126,6 +129,128 @@ async function MyDay({ userId, now }: { userId: string; now: Date }) {
         </div>
       </div>
     </>
+  );
+}
+
+const CORE = ["A_PLUS", "A", "B"];
+const STALE_DAYS = 30;
+const ACCOUNT_STALE_DAYS = 45;
+
+/**
+ * The next seven days, and who is worth adding to them: doctors of the executive's own who are
+ * due a visit, most valuable first, and accounts that have gone a while without contact.
+ */
+async function WeekAhead({ userId, now, canVisit }: { userId: string; now: Date; canVisit: boolean }) {
+  const today = startOfDay(now);
+  const days = Array.from({ length: 7 }, (_, i) => startOfDay(now, i));
+  const [planned, doctors, stats, accounts] = await Promise.all([
+    db().activity.findMany({ where: { ownerId: userId, status: "PLANNED", dueAt: { gte: today, lt: startOfDay(now, 7) } }, orderBy: { dueAt: "asc" }, include: activityInclude }),
+    db().contact.findMany({ where: { type: "DOCTOR", active: true, ownerId: userId }, select: { id: true, name: true, city: true, lastVisitedAt: true, specialty: { select: { name: true } } } }),
+    getDoctorStats(),
+    db().account.findMany({
+      where: { ownerId: userId, status: { in: ["ACTIVE", "PROSPECT"] }, activities: { none: { type: { in: ["VISIT", "MEETING", "CALL"] }, status: "DONE", completedAt: { gte: new Date(now.getTime() - ACCOUNT_STALE_DAYS * DAY_MS) } } } },
+      orderBy: { name: "asc" },
+      take: 30,
+      select: { id: true, name: true, type: true, city: true },
+    }),
+  ]);
+  const alreadyPlanned = new Set(planned.map((p) => p.contact?.id ?? p.account?.id));
+  const suggestions = doctors
+    .map((d) => ({ ...d, klass: stats.get(d.id).klass, days: d.lastVisitedAt ? daysBetween(d.lastVisitedAt, now) : null }))
+    .filter((d) => !alreadyPlanned.has(d.id) && CORE.includes(d.klass) && (d.days == null || d.days > STALE_DAYS))
+    .sort((a, b) => CLASS_ORDER.indexOf(a.klass) - CLASS_ORDER.indexOf(b.klass) || (b.days ?? 9999) - (a.days ?? 9999))
+    .slice(0, 12);
+  const quietAccounts = accounts.filter((a) => !alreadyPlanned.has(a.id)).slice(0, 8);
+  const tomorrowTen = dateTimeInputValue(new Date(startOfDay(now, 1).getTime() + 10 * 3600_000));
+  const planFields = visitFields(null).filter((f) => f.name === "when" || f.name === "notes").map((f) => (f.name === "notes" ? { ...f, label: "Purpose", placeholder: "What the visit is for" } : f));
+
+  return (
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+      <Card>
+        <CardHeader title="The next seven days" count={planned.length} hint="Planned visits and tasks" />
+        <ol className="divide-y divide-line">
+          {days.map((day, index) => {
+            const items = planned.filter((p) => p.dueAt! >= day && p.dueAt! < new Date(day.getTime() + DAY_MS));
+            return (
+              <li key={day.getTime()} className="grid gap-x-4 gap-y-1 px-4 py-3 sm:grid-cols-[150px_1fr] sm:px-5">
+                <div>
+                  <p className="text-sm font-semibold text-ink">{index === 0 ? "Today" : index === 1 ? "Tomorrow" : fmtWeekday(day).split(",")[0]}</p>
+                  <p className="text-xs text-ink-3">{fmtWeekday(day).split(", ").slice(-1)[0] ?? ""}</p>
+                </div>
+                {items.length === 0 ? (
+                  <p className="text-[13px] text-ink-3">Nothing planned</p>
+                ) : (
+                  <ul className="space-y-1.5">
+                    {items.map((item) => {
+                      const context = contextOf(item);
+                      return (
+                        <li key={item.id} className="text-[13.5px]">
+                          <span className="num mr-2 text-ink-3">{fmtDateTime(item.dueAt).split(", ")[1]}</span>
+                          <span className="mr-1.5 rounded bg-neutral-bg px-1.5 py-0.5 text-[11px] font-semibold text-ink-2">{ACTIVITY_TYPE_LABEL[item.type]}</span>
+                          {context ? (
+                            <Link href={context.href} className="font-semibold text-navy hover:underline">
+                              {item.subject}
+                            </Link>
+                          ) : (
+                            <span className="font-semibold">{item.subject}</span>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      </Card>
+
+      <div className="space-y-4">
+        <Card>
+          <CardHeader title="Doctors due a visit" count={suggestions.length} hint={`Your A+, A and B doctors not met in ${STALE_DAYS} days, most valuable first`} />
+          {suggestions.length === 0 ? (
+            <EmptyState title="No one is overdue" hint="Every core doctor of yours has been met in the last month, or is already in the plan." />
+          ) : (
+            <ul className="divide-y divide-line">
+              {suggestions.map((d) => (
+                <li key={d.id} className="flex items-center justify-between gap-3 px-4 py-2.5 sm:px-5">
+                  <div className="min-w-0">
+                    <p className="flex items-center gap-2">
+                      <Link href={`/doctors/${d.id}`} className="truncate text-sm font-semibold text-navy hover:underline">
+                        {d.name}
+                      </Link>
+                      <Badge tone={CLASS_TONE[d.klass]}>{CLASS_LABEL[d.klass]}</Badge>
+                    </p>
+                    <p className="truncate text-xs text-ink-3">
+                      {[d.city, d.specialty?.name].filter(Boolean).join(" · ")} · {d.lastVisitedAt ? `met ${fmtRelativeDay(d.lastVisitedAt, now)}` : "never met"}
+                    </p>
+                  </div>
+                  {canVisit && <FormDialog title={`Plan a visit – ${d.name}`} triggerLabel="Plan" triggerVariant="soft" triggerIcon="plus" action={logVisit} fields={planFields} values={{ when: tomorrowTen }} hidden={{ contactId: d.id }} submitLabel="Add to plan" />}
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+        {quietAccounts.length > 0 && (
+          <Card>
+            <CardHeader title="Accounts gone quiet" count={quietAccounts.length} hint={`Yours, with no visit, meeting or call in ${ACCOUNT_STALE_DAYS} days`} />
+            <ul className="divide-y divide-line">
+              {quietAccounts.map((a) => (
+                <li key={a.id} className="flex items-center justify-between gap-3 px-4 py-2.5 sm:px-5">
+                  <div className="min-w-0">
+                    <Link href={`/accounts/${a.id}`} className="block truncate text-sm font-semibold text-navy hover:underline">
+                      {a.name}
+                    </Link>
+                    <p className="truncate text-xs text-ink-3">{[ACCOUNT_TYPE_LABEL[a.type], a.city].filter(Boolean).join(" · ")}</p>
+                  </div>
+                  {canVisit && <FormDialog title={`Plan a visit – ${a.name}`} triggerLabel="Plan" triggerVariant="soft" triggerIcon="plus" action={logVisit} fields={planFields} values={{ when: tomorrowTen }} hidden={{ accountId: a.id }} submitLabel="Add to plan" />}
+                </li>
+              ))}
+            </ul>
+          </Card>
+        )}
+      </div>
+    </div>
   );
 }
 

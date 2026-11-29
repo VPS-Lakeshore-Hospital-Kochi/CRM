@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { logInteraction } from "@/actions/activities";
+import { requestFeedback } from "@/actions/feedback";
 import { savePatient } from "@/actions/patients";
 import { ActivityTimeline } from "@/components/activity-timeline";
 import { Badge } from "@/components/ui/badge";
@@ -9,7 +10,7 @@ import { Card, CardBody, CardHeader, DetailList } from "@/components/ui/card";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState, Table, Td, Th, Tr } from "@/components/ui/table";
-import { can } from "@/lib/auth/rbac";
+import { can, worksRecords } from "@/lib/auth/rbac";
 import { requireUser } from "@/lib/auth/session";
 import { fmtDate } from "@/lib/dates";
 import { db } from "@/lib/db";
@@ -50,6 +51,9 @@ export default async function PatientPage({ params }: { params: Promise<{ id: st
         {canEdit && (
           <>
             <FormDialog title="Log an interaction" triggerLabel="Log a call" triggerIcon="phone" triggerVariant="primary" triggerSize="md" action={logInteraction} fields={interactionFields(false)} values={{ type: "CALL" }} hidden={{ patientId: patient.id }} submitLabel="Log it" />
+            {!patient.doNotContact && (
+              <FormDialog title="Request feedback" description="Creates a link to send to the patient. It can be answered once." triggerLabel="Feedback link" triggerSize="md" triggerIcon="check" action={requestFeedback} fields={[{ name: "touchpoint", label: "Asking after", type: "select", required: true, options: ["Outpatient visit", "Discharge", "Health check", "Camp or event"].map((v) => ({ value: v, label: v })), wide: true }]} values={{ touchpoint: "Outpatient visit" }} hidden={{ patientId: patient.id }} submitLabel="Create link" />
+            )}
             <FormDialog title="Edit patient" triggerLabel="Edit" triggerIcon="pencil" triggerSize="md" action={savePatient} fields={PATIENT_FIELDS} values={formValues(PATIENT_FIELDS, patient)} hidden={{ id: patient.id }} />
           </>
         )}
@@ -131,7 +135,7 @@ export default async function PatientPage({ params }: { params: Promise<{ id: st
           </Card>
           <Card>
             <CardHeader title="Interactions" count={patient.activities.length} />
-            <ActivityTimeline items={patient.activities} now={now} />
+            <ActivityTimeline readOnly={!worksRecords(user.role)} items={patient.activities} now={now} />
           </Card>
         </div>
       </div>

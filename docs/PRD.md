@@ -4,7 +4,7 @@ A CRM for the Business Development and Marketing teams of VPS Lakeshore Hospital
 It takes the parts of Salesforce Health Cloud that a hospital growth team uses, and shapes
 them around how Lakeshore's teams already work.
 
-- **Status:** MVP built and running; see [README](../README.md) to run it.
+- **Status:** MVP built, running and tested; see [README](../README.md) to run it.
 - **Users:** Business Development (referral, corporate & insurance, international, community),
   Marketing & Corporate Communications, the enquiry desk, and hospital leadership.
 - **Not a clinical system.** No diagnoses, results or notes are stored. The HIS stays the
@@ -67,10 +67,14 @@ Growth work at the hospital runs on spreadsheets, registers and personal phones:
 | Profiles, roles, sharing, audit trail | **Roles and audit log** | Eight roles; every change is logged. |
 | Web-to-Lead, APIs | **Enquiry intake API** | Website forms, the WhatsApp bot and the call centre post enquiries with an API key. |
 | Consent management | **Consent on the patient** | Marketing consent, preferred channel and do-not-contact, for the DPDP Act 2023. |
+| Segmentation (Data Cloud, Marketing Cloud audiences) | **Outreach lists** | A list is a set of filters; consent and do-not-contact are applied to every list and cannot be switched off. |
+| Surveys and patient satisfaction | **Feedback** | One-question survey by link, Net Promoter Score by month and speciality, and a call-back queue for low scores. |
+| Data Loader, Data Import Wizard | **Import** | Doctor and account lists from CSV, checked row by row before anything is written. |
+| Referral submission by providers (Experience Cloud portals) | **Referrer portal** | A referring doctor sends a patient in a few fields and follows what happened. |
 
 **Deliberately left out:** care plans, care teams, assessments, clinical data model, utilisation
 management, appointment scheduling (the HIS owns it), claims and receivables (finance owns
-them), and outbound messaging (see section 9).
+them), and sending messages from the CRM itself (see section 9).
 
 ## 5. Functional requirements
 
@@ -149,7 +153,44 @@ them), and outbound messaging (see section 9).
 - Attendees: referring doctors (for CMEs) or members of the public (for camps). An attendee can
   be turned into an enquiry.
 
-### 5.8 Reports
+### 5.8 Referrer portal
+
+- A referring doctor is given access from their record: an access code is shown once, to pass on.
+- The doctor signs in with their mobile number and the code, on a phone.
+- They can refer a patient (name, mobile, speciality, what for, urgent or not) and see every
+  patient they have referred: a plain-language status, the appointment date, and the note the
+  hospital wrote for them.
+- They never see billing, internal notes or anyone else's referrals. Switching access off signs
+  them out at once.
+
+### 5.9 Outreach lists
+
+- Build a list from: what happened (visited, admitted, enquired but did not come), speciality,
+  how recently, place, preferred channel, India or abroad.
+- The screen shows how many match, how many can be contacted, and how many are left out for
+  want of consent or because they asked not to be contacted.
+- Save a list by name and purpose. Export it as CSV; each export is recorded.
+
+### 5.10 Patient feedback
+
+- From a patient or a visited enquiry, create a feedback link to send on the patient's channel.
+- The patient answers one question (0 to 10) with an optional comment, and may agree to a call.
+- The team sees Net Promoter Score for the last 90 days, the trend by month, the weakest
+  specialities, and a queue of low scores not yet called back.
+
+### 5.11 Import
+
+- Doctors and accounts from CSV. Headers are matched by name or common alias, in any order.
+- A check step lists the rows ready to import, the records already present, and the rows with
+  problems — with line numbers and reasons — before anything is written.
+
+### 5.12 Week ahead
+
+- The next seven days of an executive's planned visits and tasks.
+- Suggested additions: their own A+, A and B doctors not met in 30 days, most valuable first,
+  and their accounts with no contact in 45 days. One tap adds a visit to the plan.
+
+### 5.13 Reports
 
 - **Monthly MIS:** target against achievement for revenue, enquiries, walk-ins, admissions; new
   tie-ups and agreements signed; footfall trend by vertical; quality indicators (doctors met per
@@ -159,10 +200,10 @@ them), and outbound messaging (see section 9).
 - **Team activity:** visits, calls and conversions by person.
 - Every list exports to CSV.
 
-### 5.9 Administration
+### 5.14 Administration
 
 - Users and roles. Monthly targets. Streams, budget heads, classification thresholds, alert
-  windows. API keys for enquiry intake. Audit log.
+  windows. Import. API keys for enquiry intake. Audit log.
 
 ## 6. Roles
 
@@ -175,7 +216,11 @@ them), and outbound messaging (see section 9).
 | BD executive | Enquiries, network, tie-ups, events | Everything except reports |
 | Marketing manager | Enquiries, campaigns, events, targets | Everything |
 | Marketing executive | Enquiries, campaigns, events | Everything except reports |
-| Enquiry desk | Enquiries and patients | Enquiries, patients, campaigns |
+| Enquiry desk | Enquiries and patients | Everything except reports |
+
+A referring doctor is not a CRM user: they have their own sign-in to the referrer portal and see
+only their own referrals. Outreach lists can be saved and exported only by those who run
+campaigns (marketing, and the Head of BD).
 
 Records are visible across the team in the MVP; lists default to "mine". Restricting visibility
 by vertical or territory is a later decision (see section 10).
@@ -200,6 +245,7 @@ by vertical or territory is a later decision (see section 10).
 - Share of referred patients whose referrer received feedback.
 - Executives logging visits daily; visits per executive against target.
 - No agreement lapsing without a renewal decision.
+- Every patient who scores 6 or below called back within a week.
 - The monthly MIS produced from the CRM, not assembled by hand.
 
 ## 9. After the MVP
@@ -207,10 +253,11 @@ by vertical or territory is a later decision (see section 10).
 | Next | Why it waits |
 | --- | --- |
 | HIS integration: patient matching, appointment and admission status, billed revenue | Needs the integration gateway; until then stage and revenue are entered by hand or imported. |
-| WhatsApp, SMS and email from the CRM, with templates and journeys | Needs a business messaging provider and consent rules agreed first. |
+| WhatsApp, SMS and email from the CRM, with templates and journeys | Needs a business messaging provider and consent rules agreed first. Until then outreach lists and feedback links are exported or copied, and sent from the existing tools. |
 | Single sign-on with the hospital's Google Workspace | Local accounts are enough for a pilot. |
 | Visibility rules by vertical and territory | Depends on how the team wants to work after the pilot. |
-| Referrer portal (a doctor sees what happened to their patient) | The ECHS referral prototype already explores this; merge the two. |
+| SMS one-time codes for the referrer portal | Access codes issued by the BD team are enough for a pilot; an SMS provider replaces them. |
+| The ECHS referral desk | The separate ECHS referral prototype covers claim and scheme rules; decide whether it folds into this pipeline. |
 | Receivables and ageing by payer | Finance data; out of BD's own tooling for now. |
 | Imports for the existing doctor and client lists | One-off, once the data owners have cleaned them. |
 

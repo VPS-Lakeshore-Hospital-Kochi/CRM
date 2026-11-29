@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createTask, logInteraction } from "@/actions/activities";
 import { assignEnquiryToMe, bookAppointment, linkPatient, markEnquiryLost, saveEnquiry } from "@/actions/enquiries";
+import { requestFeedback } from "@/actions/feedback";
 import { sendFeedback } from "@/actions/referrals";
 import { ActivityTimeline } from "@/components/activity-timeline";
 import { EnquiryPath } from "@/components/enquiries/enquiry-path";
@@ -11,7 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader, DetailList } from "@/components/ui/card";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { PageHeader } from "@/components/ui/page-header";
-import { can } from "@/lib/auth/rbac";
+import { can, worksRecords } from "@/lib/auth/rbac";
 import { requireUser } from "@/lib/auth/session";
 import { getAccountOptions, getCampaignOptions, getDoctorOptions, getLookups } from "@/lib/data/lookups";
 import { dateTimeInputValue, fmtDateTime, fmtRelativeDay } from "@/lib/dates";
@@ -74,6 +75,9 @@ export default async function EnquiryPage({ params }: { params: Promise<{ id: st
             <FormDialog title="Log an interaction" triggerLabel="Log a call" triggerIcon="phone" triggerVariant="primary" triggerSize="md" action={logInteraction} fields={interactionFields(enquiry.stage === "NEW")} values={{ type: "CALL", subject: enquiry.stage === "NEW" ? "First response" : "Follow-up call", connected: enquiry.stage === "NEW" }} hidden={hidden} submitLabel="Log it" />
             <FormDialog title="Book an appointment" triggerLabel="Appointment" triggerSize="md" action={bookAppointment} fields={APPOINTMENT_FIELDS} values={{ appointmentAt: dateTimeInputValue(enquiry.appointmentAt), appointmentDoctor: enquiry.appointmentDoctor }} hidden={{ id: enquiry.id }} />
             <FormDialog title="Add a follow-up" triggerLabel="Follow-up" triggerIcon="task" triggerSize="md" action={createTask} fields={taskFields(lookups.ownerOptions)} values={{ subject: `Call back ${enquiry.name}`, ownerId: enquiry.ownerId ?? user.id, dueAt: dateTimeInputValue(new Date(now.getTime() + 86_400_000)) }} hidden={hidden} submitLabel="Add" />
+            {enquiry.walkedInAt && !enquiry.patient?.doNotContact && (
+              <FormDialog title="Request feedback" description="Creates a link to send to the patient. It can be answered once." triggerLabel="Feedback link" triggerSize="md" triggerIcon="check" action={requestFeedback} fields={[{ name: "touchpoint", label: "Asking after", type: "select", required: true, options: ["Outpatient visit", "Discharge", "Health check", "Camp or event"].map((v) => ({ value: v, label: v })), wide: true }]} values={{ touchpoint: enquiry.admittedAt ? "Discharge" : "Outpatient visit" }} hidden={{ enquiryId: enquiry.id }} submitLabel="Create link" />
+            )}
             <FormDialog
               title="Edit enquiry"
               triggerLabel="Edit"
@@ -139,7 +143,7 @@ export default async function EnquiryPage({ params }: { params: Promise<{ id: st
 
           <Card>
             <CardHeader title="Timeline" count={enquiry.activities.length} />
-            <ActivityTimeline items={enquiry.activities} now={now} empty="No calls or notes yet." />
+            <ActivityTimeline readOnly={!worksRecords(user.role)} items={enquiry.activities} now={now} empty="No calls or notes yet." />
           </Card>
         </div>
 

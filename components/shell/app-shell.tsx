@@ -17,7 +17,9 @@ import {
   Menu,
   Repeat,
   Search,
+  Send,
   Settings,
+  Smile,
   Stethoscope,
   Ticket,
   Users,
@@ -39,6 +41,8 @@ const ICONS: Record<string, typeof Home> = {
   calendar: CalendarCheck,
   megaphone: Megaphone,
   ticket: Ticket,
+  send: Send,
+  smile: Smile,
   chart: BarChart3,
   settings: Settings,
 };
@@ -106,11 +110,13 @@ export function AppShell({
       </nav>
       <div className="shrink-0 border-t border-white/12 p-3">
         <div className="flex items-center gap-2.5 px-2 py-1.5">
-          <Avatar name={user.name} size={32} className="bg-white/15 text-white" />
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[13px] font-semibold">{user.name}</p>
-            <p className="truncate text-[11.5px] text-white/65">{user.roleLabel}</p>
-          </div>
+          <Link href="/account" onClick={() => setDrawer(false)} className="flex min-w-0 flex-1 items-center gap-2.5 rounded-full hover:bg-white/10" title="My account">
+            <Avatar name={user.name} size={32} className="bg-white/15 text-white" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[13px] font-semibold">{user.name}</span>
+              <span className="block truncate text-[11.5px] text-white/65">{user.roleLabel}</span>
+            </span>
+          </Link>
           <form action={signOut}>
             <button type="submit" className="rounded-full p-2 text-white/80 hover:bg-white/10 hover:text-white" aria-label="Sign out" title="Sign out">
               <LogOut size={16} aria-hidden />

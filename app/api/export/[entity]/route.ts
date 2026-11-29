@@ -1,8 +1,12 @@
+import { audit } from "@/lib/audit";
+import { can } from "@/lib/auth/rbac";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getDoctorStats } from "@/lib/data/doctors";
 import { enquiryWhere } from "@/lib/data/enquiries";
+import { describeFilters, outreachWhere, pickFilters } from "@/lib/data/outreach";
 import { DAY_MS, dateInputValue, fmtDate, fmtDateTime, parseDateInput, parseMonthKey, startOfDay, startOfMonth } from "@/lib/dates";
 import { db } from "@/lib/db";
+import { IMPORT_COLUMNS } from "@/lib/import-plan";
 import {
   ACCOUNT_STATUS_LABEL,
   ACCOUNT_TYPE_LABEL,
@@ -132,6 +136,29 @@ export async function GET(request: Request, { params }: { params: Promise<{ enti
         }),
       );
     }
+    case "outreach": {
+      // A contact list for a campaign. Restricted to the people who run campaigns, limited to
+      // patients who have consented, and written to the audit log every time.
+      if (!can(user.role, "campaigns.write")) return new Response("Your role cannot export outreach lists", { status: 403 });
+      const filters = pickFilters(query);
+      const rows = await db().patient.findMany({
+        where: outreachWhere(filters, now).contactable,
+        orderBy: { name: "asc" },
+        take: MAX_ROWS,
+        include: { enquiries: { orderBy: { createdAt: "desc" }, take: 1, select: { createdAt: true, specialty: { select: { name: true } } } } },
+      });
+      await audit({ userId: user.id, action: "export", entity: "Segment", summary: `Exported an outreach list of ${rows.length} patients: ${describeFilters(filters)}` });
+      return csv(
+        "outreach-list",
+        ["Name", "Mobile", "Email", "Prefers", "Place", "Country", "Last speciality", "Last enquiry", "Agreed to marketing on"],
+        rows.map((p) => [p.name, p.mobile, p.email, p.preferredChannel, p.city, p.country, p.enquiries[0]?.specialty?.name, p.enquiries[0] ? fmtDate(p.enquiries[0].createdAt) : "", p.consentAt ? fmtDate(p.consentAt) : ""]),
+      );
+    }
+    // Blank files with the right header row, for preparing an import.
+    case "template-doctors":
+      return csv("doctors-template", IMPORT_COLUMNS.doctors.map((c) => c.header), []);
+    case "template-accounts":
+      return csv("accounts-template", IMPORT_COLUMNS.accounts.map((c) => c.header), []);
     default:
       return new Response("Unknown export", { status: 404 });
   }

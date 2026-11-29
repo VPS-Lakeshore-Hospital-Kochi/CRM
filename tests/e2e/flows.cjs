@@ -56,6 +56,7 @@ async function openDialog(page, label) {
   await a.fill("#email", "bd.head@lakeshore.demo"); await a.fill("#password", "wrong-password-123"); await a.click("button[type=submit]");
   await a.locator("form [role=alert]").waitFor();
   ok("wrong password is rejected", (await a.locator("form [role=alert]").innerText()).includes("do not match"));
+  ok("a failed sign-in keeps the email", (await a.inputValue("#email")) === "bd.head@lakeshore.demo");
 
   // 1. Enquiry desk: create → call → appointment → walked in → link patient
   const deskCtx = await newContext();
@@ -323,8 +324,135 @@ async function openDialog(page, label) {
   ok("leadership sees no edit buttons", (await lead.getByRole("button", { name: "Edit" }).count()) === 0 && (await lead.getByRole("button", { name: "Log a call" }).count()) === 0);
   await lead.goto(`${base}/reports`);
   ok("leadership can open reports", new URL(lead.url()).pathname === "/reports");
+  await lead.goto(`${base}/accounts`);
+  await lead.locator("tbody tr a").first().click();
+  await lead.waitForURL(/\/accounts\/[a-z0-9-]+$/);
+  ok("leadership cannot log calls, visits or tasks", (await lead.getByRole("button", { name: /Log a call|Log a visit|Task|Add referral|Mark done/ }).count()) === 0);
 
-  // 9. Revoke portal access ends the doctor's session
+  // A person changes their own password; the old one stops working
+  await admin.goto(`${base}/admin?tab=users`);
+  await openDialog(admin, "New user");
+  await field(admin, "name").fill("E2E New Joiner");
+  await field(admin, "email").fill("e2e.joiner@lakeshore.demo");
+  await field(admin, "password").fill("first-password-123");
+  await submitDialog(admin);
+  await admin.getByText("e2e.joiner@lakeshore.demo").waitFor({ timeout: 30000 });
+  const joinCtx = await newContext();
+  const join = await joinCtx.newPage();
+  const login = async (page, password) => {
+    await page.goto(`${base}/login`);
+    await page.fill("#email", "e2e.joiner@lakeshore.demo");
+    await page.fill("#password", password);
+    await page.click("button[type=submit]");
+  };
+  await login(join, "first-password-123");
+  await join.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 30000 });
+  await join.goto(`${base}/account`);
+  await openDialog(join, "Change password");
+  await field(join, "current").fill("not-my-password");
+  await field(join, "next").fill("second-password-456");
+  await field(join, "again").fill("second-password-456");
+  await submitDialog(join);
+  await join.locator("dialog[open]").getByText("That is not your current password").waitFor({ timeout: 30000 });
+  ok("password change needs the current password", true);
+  ok("a refused save keeps what was typed", (await field(join, "next").inputValue()) === "second-password-456");
+  await field(join, "current").fill("first-password-123");
+  await submitDialog(join);
+  await join.locator("dialog[open]").waitFor({ state: "detached", timeout: 30000 });
+  const again = await (await newContext()).newPage();
+  await login(again, "first-password-123");
+  await again.locator("form [role=alert]").waitFor({ timeout: 30000 });
+  ok("the old password no longer signs in", true);
+  await login(again, "second-password-456");
+  await again.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 30000 });
+  ok("the new password signs in", true);
+
+  // 9. Import: check first, then import; duplicates and bad rows are left out
+  await admin.goto(`${base}/admin?tab=import`);
+  await admin.locator("#import-text").fill(
+    ["Doctor name,Speciality,City,Contact No,Email", "E2E Import One,Cardiology & CTVS,Aluva,+91 55533 30001,", "Dr. E2E Import Two,,Pala,5553330002,two@example.org", "E2E Import One,,aluva,,", "E2E Broken,Astrology,Kochi,12,nope"].join("\n"),
+  );
+  await admin.getByRole("button", { name: "Check the file" }).click();
+  await admin.getByRole("button", { name: "Import 2 rows" }).waitFor({ timeout: 30000 });
+  const checkText = await admin.locator("main").innerText();
+  ok("import check counts ready, repeated and broken rows", /Ready to import\s*2/.test(checkText) && checkText.includes("appears earlier in this file") && checkText.includes("Speciality “Astrology” is not in the CRM"));
+  await admin.goto(`${base}/search?q=E2E+Import`);
+  ok("checking a file writes nothing", (await admin.locator("main").innerText()).includes("Nothing matches"));
+  await admin.goto(`${base}/admin?tab=import`);
+  await admin.locator("#import-text").fill(["Name,Speciality,Town,Mobile", "E2E Import One,Cardiology & CTVS,Aluva,+91 55533 30001", "Dr. E2E Import Two,,Pala,5553330002"].join("\n"));
+  await admin.getByRole("button", { name: "Check the file" }).click();
+  await admin.getByRole("button", { name: "Import 2 rows" }).click();
+  await admin.getByText("Imported 2 rows.").waitFor({ timeout: 30000 });
+  await admin.getByRole("button", { name: "Check the file" }).click();
+  await admin.getByText("is already in the CRM").first().waitFor({ timeout: 30000 });
+  ok("importing the same file again adds nothing", /Ready to import\s*0/.test(await admin.locator("main").innerText()));
+  await admin.goto(`${base}/search?q=E2E+Import`);
+  ok("imported doctors are in the CRM", (await admin.locator("main").innerText()).includes("Dr. E2E Import Two"));
+  const template = await admin.request.get(`${base}/api/export/template-doctors`);
+  ok("import template downloads", template.status() === 200 && (await template.text()).includes("Name,Qualification,Speciality"));
+
+  // 10. Outreach lists: consent is always enforced, exports are restricted and audited
+  await mkt.goto(`${base}/outreach?outcome=visited&within=180`);
+  const outreachText = await mkt.locator("main").innerText();
+  const figure = (label) => Number(((outreachText.match(new RegExp(label + "\\s*([\\d,]+)")) || [])[1] || "0").replace(/,/g, ""));
+  const matching = figure("Match the filters"), reachable = figure("Can be contacted"), noConsent = figure("Left out: no consent");
+  ok("outreach leaves out people without consent", reachable > 0 && noConsent > 0 && reachable < matching, `${matching}/${reachable}/${noConsent}`);
+  const outreachCsv = await mkt.request.get(`${base}/api/export/outreach?outcome=visited&within=180`);
+  const outreachRows = (await outreachCsv.text()).trim().split("\r\n").length - 1;
+  ok("outreach export holds exactly the contactable people", outreachCsv.status() === 200 && outreachRows === reachable, `${outreachRows} vs ${reachable}`);
+  const deskOutreach = await desk.request.get(`${base}/api/export/outreach`);
+  ok("enquiry desk cannot export an outreach list", deskOutreach.status() === 403, String(deskOutreach.status()));
+  await openDialog(mkt, "Save this list");
+  await field(mkt, "name").fill("E2E visited in six months");
+  await submitDialog(mkt);
+  await mkt.getByRole("link", { name: "E2E visited in six months" }).waitFor({ timeout: 30000 });
+  ok("outreach list saved", true);
+  await admin.goto(`${base}/admin?tab=audit&q=outreach`);
+  ok("outreach export is in the audit log", (await admin.locator("main").innerText()).includes("Exported an outreach list"));
+
+  // 11. Patient feedback: link → public answer → call-back queue → follow-up
+  await desk.goto(enquiryUrl);
+  await openDialog(desk, "Feedback link");
+  await submitDialog(desk);
+  const link = (await desk.locator("dialog[open] code").innerText()).trim();
+  ok("feedback link created", /\/f\/[A-Za-z0-9_-]{10,}$/.test(link), link);
+  await desk.locator("dialog[open] button", { hasText: "Done" }).click();
+  const patientCtx = await newContext();
+  const patient = await patientCtx.newPage();
+  await patient.goto(link);
+  await patient.locator("button[type=submit]").click();
+  ok("feedback needs a score", (await patient.getByText("Thank you.").count()) === 0);
+  await patient.locator("label", { hasText: /^3$/ }).click();
+  await patient.locator("#comment").fill("E2E waited a long time at billing.");
+  await patient.locator('input[name="mayContact"]').check();
+  await patient.locator("button[type=submit]").click();
+  await patient.getByText("Thank you.").waitFor({ timeout: 30000 });
+  await patient.goto(link);
+  ok("a feedback link works once", (await patient.locator("body").innerText()).includes("we already have your answer"));
+  await patient.goto(`${base}/f/not-a-real-token-123`);
+  ok("an unknown feedback link says so", (await patient.locator("body").innerText()).includes("This link is not valid"));
+  await desk.goto(`${base}/feedback`);
+  const row = desk.locator("tr", { hasText: "E2E waited a long time at billing." });
+  ok("unhappy answer is in the call-back queue", (await row.count()) === 1 && (await row.innerText()).includes("Detractor"));
+  await row.getByRole("button", { name: "Record" }).click();
+  await desk.locator("dialog[open]").waitFor();
+  await field(desk, "followUpNote").fill("E2E called and apologised.");
+  await submitDialog(desk);
+  await desk.locator("dialog[open]").waitFor({ state: "detached", timeout: 30000 }).catch(() => {});
+  await desk.waitForTimeout(800);
+  ok("followed-up answer leaves the queue", (await desk.locator("tr", { hasText: "E2E waited a long time at billing." }).count()) === 0);
+
+  // 12. Week ahead: plan a suggested visit
+  await exec.goto(`${base}/activities?tab=week`);
+  const suggestion = exec.locator("section", { hasText: "Doctors due a visit" }).locator("li").first();
+  const suggested = (await suggestion.locator("a").first().innerText()).trim();
+  await suggestion.getByRole("button", { name: "Plan" }).click();
+  await exec.locator("dialog[open]").waitFor();
+  await submitDialog(exec);
+  await exec.locator("section", { hasText: "The next seven days" }).getByText(`Visit – ${suggested}`).waitFor({ timeout: 30000 });
+  ok("a suggested visit is added to the week", (await exec.locator("section", { hasText: "Doctors due a visit" }).getByRole("link", { name: suggested }).count()) === 0, suggested);
+
+  // 13. Revoke portal access ends the doctor's session
   await exec.goto(doctorUrl);
   await exec.getByRole("button", { name: "Switch off" }).click();
   await exec.getByRole("button", { name: "Yes" }).click();

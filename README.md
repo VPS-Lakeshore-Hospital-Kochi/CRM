@@ -16,10 +16,11 @@ system of record. See [docs/PRD.md](docs/PRD.md) for the requirements and how th
 | Area | Screens |
 | --- | --- |
 | Patients | **Enquiries** (list, board, stage path, first-response clock) · **Patients** (identity, consent, timeline) |
-| Business development | **Referral doctors** (auto-classed A+ / A / B / C) · **Referrals** (every partner referral, with the feedback loop) · **Accounts** · **Tie-ups** (pipeline board) · **Agreements** (register with renewal alerts) · **Visits & tasks** (my day, daily field report, team) |
-| Marketing | **Campaigns** (activity plan, budget against actual, attributed funnel, cost per enquiry) · **Events** (CMEs, camps, talks; attendees to enquiries) |
-| Insight | **Home** (targets, what needs attention) · **Reports** (monthly MIS, marketing scorecard, referral analysis, team) · **Administration** (users, targets, settings, API keys, audit log) |
+| Business development | **Referral doctors** (auto-classed A+ / A / B / C) · **Referrals** (every partner referral, with the feedback loop) · **Accounts** · **Tie-ups** (pipeline board) · **Agreements** (register with renewal alerts) · **Visits & tasks** (my day, week ahead with suggested visits, daily field report, team) |
+| Marketing | **Campaigns** (activity plan, budget against actual, attributed funnel, cost per enquiry) · **Events** (CMEs, camps, talks; attendees to enquiries) · **Outreach lists** (who to contact for a campaign, consent always enforced) · **Feedback** (Net Promoter Score, and the call-back queue for unhappy patients) |
+| Insight | **Home** (targets, what needs attention) · **Reports** (monthly MIS, marketing scorecard, referral analysis, team) · **Administration** (users, targets, settings, import from CSV, API keys, audit log) |
 | For referring doctors | **Referrer portal** at `/portal`: refer a patient, and see what happened to each one |
+| For patients | **Feedback page** at `/f/<token>`: one question, one optional comment, answered once |
 | For other systems | `POST /api/v1/enquiries` (website, WhatsApp bot, call centre) · CSV export from every list |
 
 ## Run it locally
@@ -73,7 +74,7 @@ This starts PostgreSQL, applies migrations and the seed, and serves the app on
 ## Tests
 
 ```bash
-npm test             # unit tests: the business rules, dates, access control, form parsing
+npm test             # unit tests: the business rules, dates, access control, forms, CSV import
 npm run typecheck
 npm run lint
 npm run test:e2e     # browser tests of the main flows, as each role (see below)
@@ -81,7 +82,8 @@ npm run test:e2e     # browser tests of the main flows, as each role (see below)
 
 The end-to-end run drives a real browser through the flows a pilot depends on — enquiry to
 admission, field visit and referral capture, the referrer portal, tie-up to agreement, campaign
-attribution through the intake API, exports, and what each role may not do. It needs the app
+attribution through the intake API, CSV import, outreach lists, patient feedback, the visit
+planner, exports, and what each role may not do. It needs the app
 running against a database with the demo seed, and creates records prefixed `E2E`, so point it at
 a throwaway database. First time only: `npx playwright install chromium`.
 
@@ -98,6 +100,7 @@ app/api/export/       CSV exports
 actions/              Server actions; every one checks the user and their role
 components/ui/        The design system: buttons, cards, tables, form dialog, stage path, charts
 lib/metrics.ts        The business rules as pure functions (classification, funnel, agreements…)
+lib/import-plan.ts    What a CSV import would do, worked out before anything is written
 lib/data/             Queries shared by screens and exports
 lib/auth/             Sessions, passwords, roles
 prisma/               Schema, migrations, seed
@@ -116,6 +119,9 @@ Things worth knowing before changing it:
   against target count what happened in it. `lib/data/performance.ts` explains why.
 - **A referral** is an enquiry that came through a partner: a named referrer, or an organisation
   that sent the patient. One pipeline, one tracker.
+- **Outreach goes through consent.** `outreachWhere` in `lib/data/outreach.ts` is the only way a
+  contact list is built, and it always narrows to people who agreed to marketing and have not
+  opted out. Saved lists store filters, not people.
 
 ## Design
 
@@ -134,6 +140,9 @@ SemiBold. Tokens are in `app/globals.css`; use the Tailwind names (`text-navy`, 
   buttons.
 - The referrer portal shows a doctor only their own referrals, and only status and the note
   written for them — never billing or internal notes.
+- Outreach exports are limited to the people who run campaigns, contain only consenting
+  patients, and are each written to the audit log.
+- A feedback link carries a random token and nothing else, and can be answered once.
 - Sign-ins and changes are written to the audit log.
 - Before a production pilot: serve over HTTPS only, replace local accounts with the hospital's
   single sign-on, replace portal access codes with an SMS one-time code, and agree retention

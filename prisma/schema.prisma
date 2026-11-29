@@ -73,6 +73,8 @@ model User {
   campaigns     Campaign[]
   events        Event[]
   apiKeys       ApiKey[]
+  segments      Segment[]
+  feedback      Feedback[]
 }
 
 /// Only a SHA-256 of the cookie token is stored, so a database leak cannot be replayed.
@@ -144,6 +146,7 @@ model Specialty {
   enquiries Enquiry[]
   campaigns Campaign[]
   events    Event[]
+  feedback  Feedback[]
 }
 
 /* ───────────────────────── Network: accounts and people ───────────────────────── */
@@ -292,6 +295,7 @@ model Patient {
 
   enquiries  Enquiry[]
   activities Activity[]
+  feedback   Feedback[]
 
   @@index([mobile])
   @@index([name])
@@ -397,6 +401,7 @@ model Enquiry {
 
   activities Activity[]
   attendance EventAttendee[]
+  feedback   Feedback[]
 
   @@index([createdAt])
   @@index([stage])
@@ -691,4 +696,49 @@ model Target {
   value    Int
 
   @@unique([month, metric, vertical])
+}
+
+/* ───────────────────────── Outreach and feedback ───────────────────────── */
+
+/// A saved outreach list. It stores the filters, not the people, so the list is worked out
+/// afresh each time — and anyone who has since withdrawn consent drops out of it.
+model Segment {
+  id              String    @id @default(cuid())
+  name            String
+  purpose         String?
+  filters         Json
+  ownerId         String?
+  owner           User?     @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+}
+
+/// A request for a patient's feedback and, once they answer, the answer. The token is the
+/// only thing in the link sent to the patient; it identifies nothing by itself.
+model Feedback {
+  id           String     @id @default(cuid())
+  token        String     @unique
+  /// Where in the journey it was asked: after an outpatient visit, at discharge, at a camp.
+  touchpoint   String
+  patientId    String?
+  patient      Patient?   @relation(fields: [patientId], references: [id], onDelete: SetNull)
+  enquiryId    String?
+  enquiry      Enquiry?   @relation(fields: [enquiryId], references: [id], onDelete: SetNull)
+  specialtyId  String?
+  specialty    Specialty? @relation(fields: [specialtyId], references: [id])
+  /// "How likely are you to recommend us?", 0 to 10. Null until answered.
+  score        Int?
+  comment      String?
+  /// The patient agreed to be called about what they wrote.
+  mayContact   Boolean    @default(false)
+  submittedAt  DateTime?
+  /// When someone got back to a patient who scored low.
+  followedUpAt DateTime?
+  followUpNote String?
+  createdById  String?
+  createdBy    User?      @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt    DateTime   @default(now())
+
+  @@index([submittedAt])
+  @@index([patientId])
 }

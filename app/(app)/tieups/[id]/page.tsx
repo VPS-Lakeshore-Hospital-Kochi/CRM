@@ -10,7 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader, DetailList } from "@/components/ui/card";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { PageHeader } from "@/components/ui/page-header";
-import { can } from "@/lib/auth/rbac";
+import { can, worksRecords } from "@/lib/auth/rbac";
 import { requireUser } from "@/lib/auth/session";
 import { getLookups } from "@/lib/data/lookups";
 import { DAY_MS, dateInputValue, dateTimeInputValue, fmtDate } from "@/lib/dates";
@@ -55,8 +55,12 @@ export default async function TieupPage({ params }: { params: Promise<{ id: stri
           </>
         }
       >
-        <FormDialog title="Log an interaction" triggerLabel="Log a meeting" triggerVariant="primary" triggerSize="md" triggerIcon="phone" action={logInteraction} fields={interactionFields(false)} values={{ type: "MEETING" }} hidden={links} submitLabel="Log it" />
-        <FormDialog title="Add a task" triggerLabel="Task" triggerSize="md" triggerIcon="task" action={createTask} fields={taskFields(lookups.ownerOptions)} values={{ ownerId: opp.ownerId ?? user.id, dueAt: dateTimeInputValue(new Date(now.getTime() + DAY_MS)) }} hidden={links} submitLabel="Add" />
+        {worksRecords(user.role) && (
+          <>
+            <FormDialog title="Log an interaction" triggerLabel="Log a meeting" triggerVariant="primary" triggerSize="md" triggerIcon="phone" action={logInteraction} fields={interactionFields(false)} values={{ type: "MEETING" }} hidden={links} submitLabel="Log it" />
+            <FormDialog title="Add a task" triggerLabel="Task" triggerSize="md" triggerIcon="task" action={createTask} fields={taskFields(lookups.ownerOptions)} values={{ ownerId: opp.ownerId ?? user.id, dueAt: dateTimeInputValue(new Date(now.getTime() + DAY_MS)) }} hidden={links} submitLabel="Add" />
+          </>
+        )}
         {canEdit && <FormDialog title="Edit tie-up" triggerLabel="Edit" triggerSize="md" triggerIcon="pencil" action={saveOpportunity} fields={editFields} values={formValues(editFields, opp)} hidden={{ id: opp.id, accountId: opp.accountId }} />}
       </PageHeader>
 
@@ -89,7 +93,7 @@ export default async function TieupPage({ params }: { params: Promise<{ id: stri
           </Card>
           <Card>
             <CardHeader title="Meetings, calls and tasks" count={opp.activities.length} />
-            <ActivityTimeline items={opp.activities} now={now} />
+            <ActivityTimeline readOnly={!worksRecords(user.role)} items={opp.activities} now={now} />
           </Card>
         </div>
         <Card className="self-start">

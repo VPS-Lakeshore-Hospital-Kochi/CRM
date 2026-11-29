@@ -39,6 +39,11 @@ export function can(role: Role, capability: Capability): boolean {
   return MATRIX[role].includes(capability);
 }
 
+/** Whether a role works records at all (logs calls, sets tasks), as opposed to only reading. */
+export function worksRecords(role: Role): boolean {
+  return can(role, "enquiries.write") || can(role, "network.write") || can(role, "campaigns.write");
+}
+
 export function capabilitiesOf(role: Role): Capability[] {
   return MATRIX[role];
 }

@@ -33,6 +33,8 @@ export async function signIn(_prev: ActionState, formData: FormData): Promise<Ac
   }
 
   attempts.delete(email);
+  // Sessions that have run out are of no use to anyone; clear this person's as they sign in.
+  await db().session.deleteMany({ where: { userId: user.id, expiresAt: { lt: new Date() } } });
   await createSession(user.id);
   await db().user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
   await audit({ userId: user.id, action: "sign-in", entity: "User", entityId: user.id, summary: `${user.name} signed in` });

@@ -1,11 +1,12 @@
 "use client";
 
-import { useActionState, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Check, Pencil, Phone, Plus, X, MapPin, RefreshCw, Ban, UserPlus, ListTodo, KeyRound } from "lucide-react";
 import { Button, type ButtonSize, type ButtonVariant } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
-import type { ActionState, FormAction } from "@/lib/action-state";
+import { useFormAction } from "@/components/ui/use-form-action";
+import type { FormAction } from "@/lib/action-state";
 
 export type FieldDef = {
   name: string;
@@ -133,22 +134,17 @@ function FormBody({
   const uid = useId();
   const [revealed, setRevealed] = useState<string | null>(null);
 
-  // The outcome is handled here, in the action, rather than in an effect watching the state.
-  const run = async (prev: ActionState, formData: FormData): Promise<ActionState> => {
-    const result = await action(prev, formData);
-    if (result?.ok) {
-      if (result.reveal) {
-        setRevealed(result.reveal);
-        router.refresh();
-      } else {
-        onClose();
-        if (result.redirectTo) router.push(result.redirectTo);
-        else router.refresh();
-      }
+  // A refused save leaves the fields exactly as typed; see useFormAction.
+  const { state, pending, onSubmit } = useFormAction(action, (result) => {
+    if (result.reveal) {
+      setRevealed(result.reveal);
+      router.refresh();
+    } else {
+      onClose();
+      if (result.redirectTo) router.push(result.redirectTo);
+      else router.refresh();
     }
-    return result;
-  };
-  const [state, formAction, pending] = useActionState(run, null);
+  });
 
   const watchedNames = new Set(fields.map((f) => f.showWhen?.field).filter(Boolean) as string[]);
   const [watched, setWatched] = useState<Record<string, string>>(() =>
@@ -172,7 +168,7 @@ function FormBody({
 
   return (
     <form
-      action={formAction}
+      onSubmit={onSubmit}
       className="flex max-h-[calc(100dvh-24px)] flex-col"
       onChange={(event) => {
         const target = event.target as unknown as HTMLInputElement | HTMLSelectElement;

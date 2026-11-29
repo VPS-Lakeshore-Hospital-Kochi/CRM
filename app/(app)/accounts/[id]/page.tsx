@@ -13,7 +13,7 @@ import { FormDialog } from "@/components/ui/form-dialog";
 import { KpiTile } from "@/components/ui/kpi";
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState, Table, Td, Th, Tr } from "@/components/ui/table";
-import { can } from "@/lib/auth/rbac";
+import { can, worksRecords } from "@/lib/auth/rbac";
 import { requireUser } from "@/lib/auth/session";
 import { getDoctorStats } from "@/lib/data/doctors";
 import { getLookups } from "@/lib/data/lookups";
@@ -82,8 +82,12 @@ export default async function AccountPage({ params }: { params: Promise<{ id: st
             <FormDialog title={`Referral from ${account.name}`} description="It goes straight into the enquiry pipeline, tied to this account." triggerLabel="Add referral" triggerSize="md" triggerIcon="plus" action={addReferral} fields={[...(clinical ? [{ name: "referrerId", label: "Referring doctor", type: "select" as const, options: account.contacts.filter((c) => c.type === "DOCTOR").map((c) => ({ value: c.id, label: c.name })) }] : []), ...referralFields({ specialties: lookups.specialtyOptions })]} values={{ city: account.country === "India" ? account.city : null }} hidden={links} submitLabel="Add referral" />
           </>
         )}
-        <FormDialog title="Log an interaction" triggerLabel="Log a call" triggerSize="md" triggerIcon="phone" action={logInteraction} fields={interactionFields(false)} values={{ type: "CALL" }} hidden={links} submitLabel="Log it" />
-        <FormDialog title="Add a task" triggerLabel="Task" triggerSize="md" triggerIcon="task" action={createTask} fields={taskFields(lookups.ownerOptions)} values={{ ownerId: user.id, dueAt: dateTimeInputValue(new Date(now.getTime() + DAY_MS)) }} hidden={links} submitLabel="Add" />
+        {worksRecords(user.role) && (
+          <>
+            <FormDialog title="Log an interaction" triggerLabel="Log a call" triggerSize="md" triggerIcon="phone" action={logInteraction} fields={interactionFields(false)} values={{ type: "CALL" }} hidden={links} submitLabel="Log it" />
+            <FormDialog title="Add a task" triggerLabel="Task" triggerSize="md" triggerIcon="task" action={createTask} fields={taskFields(lookups.ownerOptions)} values={{ ownerId: user.id, dueAt: dateTimeInputValue(new Date(now.getTime() + DAY_MS)) }} hidden={links} submitLabel="Add" />
+          </>
+        )}
         {canNetwork && <FormDialog title="Edit account" triggerLabel="Edit" triggerSize="md" triggerIcon="pencil" action={saveAccount} fields={editFields} values={formValues(editFields, account)} hidden={{ id: account.id }} />}
       </PageHeader>
 
@@ -185,7 +189,7 @@ export default async function AccountPage({ params }: { params: Promise<{ id: st
 
           <Card>
             <CardHeader title="Visits, calls and tasks" count={account.activities.length} />
-            <ActivityTimeline items={account.activities} now={now} />
+            <ActivityTimeline readOnly={!worksRecords(user.role)} items={account.activities} now={now} />
           </Card>
         </div>
 

@@ -131,6 +131,29 @@ export function achievementTone(ratio: number | null): "good" | "warn" | "crit" 
   return "crit";
 }
 
+/* ───────── Net Promoter Score ───────── */
+
+export type Nps = { responses: number; promoters: number; passives: number; detractors: number; score: number | null };
+
+/** A score of 9 or 10 is a promoter, 7 or 8 passive, 6 or below a detractor. */
+export function npsBand(score: number): "PROMOTER" | "PASSIVE" | "DETRACTOR" {
+  return score >= 9 ? "PROMOTER" : score >= 7 ? "PASSIVE" : "DETRACTOR";
+}
+
+/** NPS: the share of promoters minus the share of detractors, from −100 to 100. */
+export function npsOf(scores: number[]): Nps {
+  const promoters = scores.filter((s) => s >= 9).length;
+  const detractors = scores.filter((s) => s <= 6).length;
+  const responses = scores.length;
+  return {
+    responses,
+    promoters,
+    passives: responses - promoters - detractors,
+    detractors,
+    score: responses ? Math.round(((promoters - detractors) / responses) * 100) : null,
+  };
+}
+
 /* ───────── References and phone numbers ───────── */
 
 /** ENQ-2611-00042: year and month of creation, then a running number. */

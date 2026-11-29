@@ -13,7 +13,7 @@ import { FormDialog } from "@/components/ui/form-dialog";
 import { KpiTile } from "@/components/ui/kpi";
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState, Table, Td, Th, Tr } from "@/components/ui/table";
-import { can } from "@/lib/auth/rbac";
+import { can, worksRecords } from "@/lib/auth/rbac";
 import { requireUser } from "@/lib/auth/session";
 import { getDoctorStats } from "@/lib/data/doctors";
 import { getAccountOptions, getLookups } from "@/lib/data/lookups";
@@ -146,7 +146,7 @@ export default async function DoctorPage({ params }: { params: Promise<{ id: str
 
           <Card>
             <CardHeader title="Visits and tasks" count={activityCount} hint={activityCount > activities.length ? "Planned items and the most recent visits" : undefined} />
-            <ActivityTimeline items={activities} now={now} empty="No visits logged yet." />
+            <ActivityTimeline readOnly={!worksRecords(user.role)} items={activities} now={now} empty="No visits logged yet." />
           </Card>
         </div>
 

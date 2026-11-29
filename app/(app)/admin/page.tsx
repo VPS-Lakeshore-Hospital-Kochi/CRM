@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { createApiKey, revokeApiKey, saveSettings, saveTargets, saveUser } from "@/actions/admin";
+import { ImportPanel } from "@/components/import-panel";
 import { ActionButton } from "@/components/ui/action-button";
 import { Badge } from "@/components/ui/badge";
 import { buttonClass } from "@/components/ui/button";
@@ -18,6 +19,7 @@ import { getLookups } from "@/lib/data/lookups";
 import { fmtDateTime, fmtMonth, monthKey, parseMonthKey, startOfMonth } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { inrCompact, num } from "@/lib/format";
+import { IMPORT_COLUMNS } from "@/lib/import-plan";
 import { ROLE_LABEL, TARGET_METRIC_LABEL, VERTICAL_LABEL, options } from "@/lib/labels";
 import { getSettings } from "@/lib/settings";
 
@@ -27,6 +29,7 @@ const TABS = [
   { key: "users", label: "Users" },
   { key: "targets", label: "Targets" },
   { key: "settings", label: "Settings" },
+  { key: "import", label: "Import" },
   { key: "keys", label: "API keys" },
   { key: "audit", label: "Audit log" },
 ];
@@ -44,6 +47,12 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
       {tab === "users" && <Users selfId={user.id} />}
       {tab === "targets" && <Targets params={params} />}
       {tab === "settings" && <Settings />}
+      {tab === "import" && (
+        <Card>
+          <CardHeader title="Import from a file" hint="Bring in the existing doctor list and client list. Nothing is written until the file has been checked." />
+          <ImportPanel columns={{ doctors: IMPORT_COLUMNS.doctors.map(({ header, required, note }) => ({ header, required, note })), accounts: IMPORT_COLUMNS.accounts.map(({ header, required, note }) => ({ header, required, note })) }} />
+        </Card>
+      )}
       {tab === "keys" && <Keys />}
       {tab === "audit" && <Audit params={params} />}
     </>

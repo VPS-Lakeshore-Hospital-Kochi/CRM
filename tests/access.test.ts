@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { hashPassword, passwordProblem, sha256, verifyPassword } from "@/lib/auth/password";
-import { can, capabilitiesOf } from "@/lib/auth/rbac";
+import { can, capabilitiesOf, worksRecords } from "@/lib/auth/rbac";
 
 describe("roles", () => {
   it("leadership reads everything and changes nothing", () => {
     assert.deepEqual(capabilitiesOf("LEADERSHIP"), ["reports.view"]);
+  });
+  it("leadership is the only role that does not work records", () => {
+    assert.equal(worksRecords("LEADERSHIP"), false);
+    for (const role of ["ADMIN", "BD_HEAD", "BD_MANAGER", "BD_EXECUTIVE", "MARKETING_MANAGER", "MARKETING_EXECUTIVE", "ENQUIRY_DESK"] as const) {
+      assert.equal(worksRecords(role), true, role);
+    }
   });
   it("only an administrator administers", () => {
     for (const role of ["LEADERSHIP", "BD_HEAD", "BD_MANAGER", "BD_EXECUTIVE", "MARKETING_MANAGER", "MARKETING_EXECUTIVE", "ENQUIRY_DESK"] as const) {

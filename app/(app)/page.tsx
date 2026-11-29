@@ -7,6 +7,7 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { TrendChart } from "@/components/ui/charts";
 import { KpiTile, TargetBar } from "@/components/ui/kpi";
 import { PageHeader } from "@/components/ui/page-header";
+import { worksRecords } from "@/lib/auth/rbac";
 import { requireUser } from "@/lib/auth/session";
 import { attentionCounts, funnelByMonth, monthPeriod, targetsFor } from "@/lib/data/performance";
 import { fmtMonth, fmtWeekday, istParts, lastMonths, startOfDay, startOfMonth } from "@/lib/dates";
@@ -113,7 +114,8 @@ export default async function HomePage() {
           </div>
         </div>
 
-        <div className="space-y-4">
+        {/* On a phone, what needs doing comes before the charts. */}
+        <div className="space-y-4 max-lg:order-first">
           <Card>
             <CardHeader title="Needs attention" count={needs.length} />
             {needs.length === 0 ? (
@@ -146,7 +148,7 @@ export default async function HomePage() {
                 My day
               </Link>
             </CardHeader>
-            <ActivityTimeline items={myPlanned} now={now} empty="Nothing planned for today or tomorrow." />
+            <ActivityTimeline readOnly={!worksRecords(user.role)} items={myPlanned} now={now} empty="Nothing planned for today or tomorrow." />
           </Card>
         </div>
       </div>

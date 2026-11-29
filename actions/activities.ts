@@ -1,7 +1,7 @@
 "use server";
 
 import { z } from "zod";
-import { actor, done, fail } from "@/actions/_lib";
+import { WORKS_RECORDS, actor, done, fail } from "@/actions/_lib";
 import { audit } from "@/lib/audit";
 import { db } from "@/lib/db";
 import { f, parseForm } from "@/lib/forms";
@@ -28,7 +28,7 @@ const interactionSchema = z.object({
 
 /** Something that already happened: a call, a message, a meeting, a note. */
 export async function logInteraction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  const who = await actor(null);
+  const who = await actor(WORKS_RECORDS);
   if ("fail" in who) return who.fail;
   const parsed = parseForm(interactionSchema, formData);
   if ("fail" in parsed) return parsed.fail;
@@ -59,7 +59,7 @@ const taskSchema = z.object({
 });
 
 export async function createTask(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  const who = await actor(null);
+  const who = await actor(WORKS_RECORDS);
   if ("fail" in who) return who.fail;
   const parsed = parseForm(taskSchema, formData);
   if ("fail" in parsed) return parsed.fail;
@@ -128,7 +128,7 @@ export async function logVisit(_prev: ActionState, formData: FormData): Promise<
 
 /** Marks a planned activity done (or cancelled). Only its owner or a manager may. */
 export async function closeActivity(id: string, outcome: "DONE" | "CANCELLED"): Promise<ActionState> {
-  const who = await actor(null);
+  const who = await actor(WORKS_RECORDS);
   if ("fail" in who) return who.fail;
   const activity = await db().activity.findUnique({ where: { id } });
   if (!activity) return fail("That item no longer exists.");

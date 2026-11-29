@@ -24,7 +24,7 @@ export type TimelineItem = {
 };
 
 /** What is planned (soonest first, overdue flagged), then what happened (latest first). */
-export function ActivityTimeline({ items, now, empty = "Nothing logged yet." }: { items: TimelineItem[]; now: Date; empty?: string }) {
+export function ActivityTimeline({ items, now, empty = "Nothing logged yet.", readOnly = false }: { items: TimelineItem[]; now: Date; empty?: string; readOnly?: boolean }) {
   if (items.length === 0) return <EmptyState title={empty} hint="Calls, visits, notes and tasks appear here as they are logged." />;
   const planned = items.filter((i) => i.status === "PLANNED").sort((a, b) => (a.dueAt?.getTime() ?? 0) - (b.dueAt?.getTime() ?? 0));
   const past = items.filter((i) => i.status !== "PLANNED").sort((a, b) => (b.completedAt ?? b.createdAt).getTime() - (a.completedAt ?? a.createdAt).getTime());
@@ -58,7 +58,7 @@ export function ActivityTimeline({ items, now, empty = "Nothing logged yet." }: 
                 )}
               </p>
               {item.notes && <p className="mt-1 whitespace-pre-line text-[13px] text-ink-2">{item.notes}</p>}
-              {item.status === "PLANNED" && (
+              {item.status === "PLANNED" && !readOnly && (
                 <div className="no-print mt-2 flex flex-wrap gap-2">
                   <ActionButton action={closeActivity.bind(null, item.id, "DONE")} variant="soft">
                     Mark done

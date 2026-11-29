@@ -173,6 +173,11 @@
 }
 
 @layer components {
+  /* A grid cell is as wide as its track, never as wide as its content: a wide table scrolls
+     inside its card instead of pushing the page sideways on a phone. */
+  .grid > * {
+    min-width: 0;
+  }
   .kicker {
     font-size: 11px;
     font-weight: 600;

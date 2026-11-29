@@ -694,6 +694,9 @@ async function seedDemo() {
     if (mine.length === 0) continue;
     const weights = mine.map((d) => [d, 1 + Math.min(12, doctorRate.get(d.id!)!)] as const);
     const diligence = 0.78 + rand() * 0.3;
+    // A quarter of each executive's doctors have slipped: no visit in the last six weeks.
+    const byRate = [...mine].sort((x, y) => doctorRate.get(y.id!)! - doctorRate.get(x.id!)!);
+    const neglected = new Set(byRate.filter((_, index) => index % 4 === 2).map((d) => d.id!));
     for (let offset = -3; offset <= 0; offset++) {
       const from = startOfMonth(now, offset);
       const to = new Date(Math.min(startOfMonth(now, offset + 1).getTime(), now.getTime()));
@@ -701,6 +704,7 @@ async function seedDemo() {
       for (let i = 0; i < Math.round(118 * diligence * share); i++) {
         const doctor = weighted(weights);
         const at = momentIn(from, to);
+        if (neglected.has(doctor.id!) && now.getTime() - at.getTime() < 42 * DAY_MS) continue;
         activities.push({ type: "VISIT", status: "DONE", subject: `Visit – ${doctor.name}`, notes: pick(visitNotes), placeWorked: doctor.city, completedAt: at, createdAt: at, ownerId: exec.id, contactId: doctor.id!, accountId: doctor.accountId ?? null });
         if (!lastVisit.has(doctor.id!) || lastVisit.get(doctor.id!)! < at) lastVisit.set(doctor.id!, at);
       }
@@ -708,7 +712,8 @@ async function seedDemo() {
     for (let i = 0; i < int(5, 8); i++) {
       const doctor = weighted(weights);
       const dueAt = new Date(startOfDay(now, int(-3, 6)).getTime() + int(9, 17) * 3600_000);
-      activities.push({ type: chance(0.7) ? "VISIT" : "TASK", status: "PLANNED", subject: chance(0.7) ? `Visit – ${doctor.name}` : `Send discharge summary to ${doctor.name}`, dueAt, placeWorked: doctor.city, ownerId: exec.id, contactId: doctor.id!, accountId: doctor.accountId ?? null });
+      const isVisit = chance(0.7);
+      activities.push({ type: isVisit ? "VISIT" : "TASK", status: "PLANNED", subject: isVisit ? `Visit – ${doctor.name}` : `Send discharge summary to ${doctor.name}`, dueAt, placeWorked: isVisit ? doctor.city : null, ownerId: exec.id, contactId: doctor.id!, accountId: doctor.accountId ?? null });
     }
   }
   for (const opp of opportunities) {
@@ -775,10 +780,43 @@ async function seedDemo() {
   }
   await prisma.target.createMany({ data: targets });
 
+  /* Patient feedback: asked of a share of those who visited; most answer, a few are unhappy */
+  const feedback: Prisma.FeedbackCreateManyInput[] = [];
+  const praise = ["The doctor explained everything patiently.", "Very quick registration and a clean ward.", "Nurses were kind and attentive.", "Good experience overall; the coordinator kept us informed.", "Treatment went well and the staff were courteous."];
+  const mixed = ["Treatment was good but the waiting time was long.", "Billing took longer than expected.", "Good doctor, but parking was difficult.", "Appointment started forty minutes late."];
+  const complaints = ["Waited over two hours past the appointment time.", "Nobody explained the estimate clearly and the final bill was higher.", "Discharge took most of the day.", "Called three times for the report and got no answer.", "The cashless approval was delayed and no one updated us."];
+  for (const e of enquiries) {
+    if (!e.walkedInAt || !e.patientId || !chance(e.admittedAt ? 0.55 : 0.22)) continue;
+    const askedAt = new Date((e.admittedAt ?? e.walkedInAt).getTime() + (0.5 + rand() * 3) * DAY_MS);
+    if (askedAt > now) continue;
+    const answeredAt = new Date(askedAt.getTime() + rand() * 3 * DAY_MS);
+    const answered = chance(0.68) && answeredAt < now;
+    const band = weighted([["promoter", 60], ["passive", 24], ["detractor", 16]] as const);
+    const score = band === "promoter" ? int(9, 10) : band === "passive" ? int(7, 8) : int(1, 6);
+    const followedUp = answered && band === "detractor" && chance(now.getTime() - answeredAt.getTime() > 10 * DAY_MS ? 0.9 : 0.35);
+    feedback.push({
+      token: randomUUID().replace(/-/g, ""), touchpoint: e.admittedAt ? "Discharge" : specialties.find((s) => s.id === e.specialtyId)?.name === "Health Checks" ? "Health check" : "Outpatient visit",
+      patientId: e.patientId, enquiryId: e.id!, specialtyId: e.specialtyId ?? null, createdAt: askedAt, createdById: pick(desk).id,
+      score: answered ? score : null, submittedAt: answered ? answeredAt : null,
+      comment: answered && chance(0.7) ? pick(band === "promoter" ? praise : band === "passive" ? mixed : complaints) : null,
+      mayContact: answered && band === "detractor" && chance(0.7),
+      followedUpAt: followedUp ? new Date(answeredAt.getTime() + (1 + rand() * 2) * DAY_MS) : null,
+      followUpNote: followedUp ? pick(["Called and apologised; explained the delay and offered a priority slot for the review visit.", "Spoke to the family; billing query resolved with the finance desk.", "Reports sent by WhatsApp; patient satisfied."]) : null,
+    });
+  }
+  for (const part of chunks(feedback)) await prisma.feedback.createMany({ data: part });
+  await prisma.segment.createMany({
+    data: [
+      { name: "Cardiac review reminder", purpose: "Patients seen in cardiology in the last six months: invite for a follow-up check.", filters: { specialty: spec("Cardiology & CTVS").id, outcome: "visited", within: "180" }, ownerId: marketingTeam[0].id },
+      { name: "Health-check renewals", purpose: "People who had a health check in the last year.", filters: { specialty: spec("Health Checks").id, outcome: "visited", within: "365" }, ownerId: marketingTeam[1].id },
+      { name: "International patients", purpose: "Post-treatment follow-up and festival greetings.", filters: { abroad: "yes", outcome: "admitted" }, ownerId: intlTeam[1].id },
+    ],
+  });
+
   await prisma.setting.upsert({ where: { key: "demoData" }, create: { key: "demoData", value: true }, update: { value: true } });
   console.log(
     `Demo data: ${users.length} users, ${accounts.length} accounts, ${contacts.length} contacts, ${enquiries.length} enquiries, ${patients.length} patients, ` +
-      `${activities.length} activities, ${campaigns.length} campaigns, ${events.length} events, ${opportunities.length} tie-ups, ${agreements.length} agreements.`,
+      `${activities.length} activities, ${campaigns.length} campaigns, ${events.length} events, ${opportunities.length} tie-ups, ${agreements.length} agreements, ${feedback.length} feedback requests.`,
   );
 }
 
