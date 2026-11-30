@@ -1,0 +1,65 @@
+services:
+  web:
+    build:
+      context: .
+      target: web
+    image: lakeshore-crm-web
+    # Plain HTTP, reachable from this machine only, where the HTTPS reverse proxy runs. If the
+    # proxy is on another host, set WEB_BIND_ADDRESS to this server's internal address.
+    ports:
+      - "${WEB_BIND_ADDRESS:-127.0.0.1}:8080:8080"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql://lakeshore:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/crm?schema=public
+      # The app is served over HTTPS by the reverse proxy, so session cookies are marked Secure.
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+
+  # Applies migrations and runs the seed, then exits. Re-running is safe: reference data is
+  # upserted, the administrator is created once, and demo data is skipped once present.
+  migrate:
+    build:
+      context: .
+      target: migrate
+    image: lakeshore-crm-migrate
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql://lakeshore:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/crm?schema=public
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: lakeshore
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: crm
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lakeshore -d crm"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    # For local tooling only; keep the database off external interfaces.
+    ports:
+      - "127.0.0.1:5432:5432"
+    restart: unless-stopped
+
+volumes:
+  pgdata:

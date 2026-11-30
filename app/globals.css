@@ -1,0 +1,204 @@
+@import "tailwindcss";
+
+/*
+ * VPS Lakeshore 2.0, blue-and-white: Lakeshore navy leads, on a white canvas with white cards;
+ * the logo's blue is the working accent (links, focus, data) and its crimson is used sparingly
+ * (a kicker, a count, something that needs attention). DM Sans in Light, Regular and SemiBold.
+ * Flat colour throughout: no gradients.
+ */
+
+@font-face {
+  font-family: "DM Sans";
+  src: url("/fonts/dm-sans-latin.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 1000;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+
+  /* surfaces */
+  --bg: #f5f7fb;
+  --shell: #eef2f8;
+  --card: #ffffff;
+
+  /* ink: navy-black, so text reads as part of the navy system */
+  --ink: #0b1a3d;
+  --ink-2: #4a5671;
+  --ink-3: #626d86;
+  --line: #dfe5ee;
+  --line-strong: #c6cfdd;
+
+  /* brand */
+  --navy: #001e5f;
+  --navy-deep: #00123d;
+  --blue: #0074bc;
+  --blue-ink: #005a94;
+  --blue-tint: #e6f1f9;
+  --navy-tint: rgba(0, 30, 95, 0.06);
+  --crimson: #b7124b;
+  --crimson-tint: #fbeff3;
+
+  /* status */
+  --good: #0b7c3e;
+  --good-bg: #e3f3e9;
+  --warn: #8a5a00;
+  --warn-bg: #fcf1ce;
+  --crit: #b3261e;
+  --crit-bg: #fbe4e2;
+  --info: #005f9e;
+  --info-bg: #e2eff8;
+  --neutral: #4a5671;
+  --neutral-bg: #edf0f5;
+
+  /* data series, in fixed order; validated on white with the dataviz palette checker.
+     Series 4 is under 3:1 on white, so it is never used without a visible label. */
+  --series-1: #0074bc;
+  --series-2: #b7124b;
+  --series-3: #2e9b6a;
+  --series-4: #d9a800;
+  --series-5: #6b4fbb;
+  --series-6: #ea5f2a;
+  --chart-grid: #e9edf3;
+  --chart-axis: #626d86;
+  --chart-muted: #c3cde0;
+
+  --shadow-sm: 0 1px 2px rgba(0, 21, 66, 0.06);
+  --shadow: 0 12px 32px -12px rgba(0, 21, 66, 0.25);
+}
+
+@theme inline {
+  --font-sans: "DM Sans", system-ui, Arial, sans-serif;
+
+  /* The brand uses Light, Regular and SemiBold only; heavier utilities land on SemiBold. */
+  --font-weight-medium: 600;
+  --font-weight-bold: 600;
+  --font-weight-extrabold: 600;
+
+  --color-bg: var(--bg);
+  --color-shell: var(--shell);
+  --color-card: var(--card);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+
+  --color-navy: var(--navy);
+  --color-navy-deep: var(--navy-deep);
+  --color-navy-tint: var(--navy-tint);
+  --color-blue: var(--blue);
+  --color-blue-ink: var(--blue-ink);
+  --color-blue-tint: var(--blue-tint);
+  --color-crimson: var(--crimson);
+  --color-crimson-tint: var(--crimson-tint);
+
+  --color-good: var(--good);
+  --color-good-bg: var(--good-bg);
+  --color-warn: var(--warn);
+  --color-warn-bg: var(--warn-bg);
+  --color-crit: var(--crit);
+  --color-crit-bg: var(--crit-bg);
+  --color-info: var(--info);
+  --color-info-bg: var(--info-bg);
+  --color-neutral: var(--neutral);
+  --color-neutral-bg: var(--neutral-bg);
+
+  --color-series-1: var(--series-1);
+  --color-series-2: var(--series-2);
+  --color-series-3: var(--series-3);
+  --color-series-4: var(--series-4);
+  --color-series-5: var(--series-5);
+  --color-series-6: var(--series-6);
+  --color-chart-muted: var(--chart-muted);
+
+  --shadow-card: var(--shadow-sm);
+  --shadow-pop: var(--shadow);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-size: 14px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.015em;
+  }
+  b,
+  strong {
+    font-weight: 600;
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+  a,
+  button,
+  input,
+  select,
+  textarea {
+    -webkit-tap-highlight-color: transparent;
+  }
+  :focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: #cfe4f4;
+    color: var(--navy);
+  }
+  /* The native dialog is centred by the browser; this is only its backdrop. */
+  dialog::backdrop {
+    background: rgba(0, 18, 61, 0.45);
+  }
+  /* 16px inputs stop iOS zooming the page when a field takes focus. */
+  @media (max-width: 640px) {
+    input,
+    select,
+    textarea {
+      font-size: 16px !important;
+    }
+  }
+}
+
+@layer components {
+  /* A grid cell is as wide as its track, never as wide as its content: a wide table scrolls
+     inside its card instead of pushing the page sideways on a phone. */
+  .grid > * {
+    min-width: 0;
+  }
+  .kicker {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+  }
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
+  .scroll-x {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #fff;
+  }
+}
